@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#111111">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>আমার ক্যামেরা</title>
+<title>Camera</title>
 <style>
   body{margin:0;padding:16px;background:#111;color:#eee;font-family:system-ui,sans-serif;max-width:600px;margin-inline:auto}
   video{width:100%;background:#000;border-radius:12px}
@@ -19,28 +19,50 @@
   .card img{width:100%;border-radius:6px}
   .card .btn,.card button{font-size:13px;padding:6px 10px}
   #msg{color:#ffb74d}
+  body.day{background:#f5f5f5;color:#111}
+  body.day .card{background:#fff;box-shadow:0 1px 4px #0003}
+  .card img{cursor:pointer}
+  button.on{background:#f9a825;color:#000}
+  #viewer{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;padding:12px;gap:8px;z-index:9}
+  #viewer[hidden]{display:none}
+  #big{flex:1;min-height:0;object-fit:contain;width:100%}
+  #info{color:#fff;text-align:center}
+  #viewer .row{justify-content:center;margin:0}
+  #stage{position:relative}
+  video{display:block}
+  #ring{position:absolute;width:30%;aspect-ratio:1;border:2px solid #f9a825;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+  #ring[hidden]{display:none}
+  #modes{justify-content:center}
 </style>
 </head>
 <body>
-<video id="video" autoplay playsinline muted></video>
-<p id="msg">ক্যামেরার অনুমতি চাওয়া হচ্ছে...</p>
+<div class="row"><button id="theme"></button><button id="torch" hidden>🔦 Flash</button></div>
+<div id="stage"><video id="video" autoplay playsinline muted></video><div id="ring" hidden></div></div>
+<div class="row" id="modes"><button data-mode="photo" class="on">PHOTO</button><button data-mode="portrait">PORTRAIT</button><button data-mode="nature">NATURE</button><button data-mode="night">NIGHT</button></div>
+<p id="msg">Requesting camera permission...</p>
 
 <div class="row">
-  <button id="shot" disabled>📸 ছবি তুলুন</button>
-  <button id="flip">🔄 ক্যামেরা বদলান</button>
+  <button id="shot" disabled>📸 Capture</button>
+  <button id="flip">🔄 Flip</button>
 </div>
 <div class="row">
-  <label for="quality">ছবির মান:</label>
+  <label for="quality">Quality:</label>
   <select id="quality">
-    <option value="640">ছোট</option>
-    <option value="1280" selected>মাঝারি</option>
-    <option value="1920">বড়</option>
+    <option value="640">Small</option>
+    <option value="1280" selected>Medium</option>
+    <option value="1920">Large</option>
   </select>
-  <button id="retry">অনুমতি আবার চান</button>
+  <button id="retry">Retry permission</button>
 </div>
 
 <h3 id="total"></h3>
 <div id="gallery"></div>
+
+<div id="viewer" hidden>
+  <img id="big" alt="Large photo">
+  <div id="info"></div>
+  <div class="row"><a class="btn" id="dl">⬇️ Download</a><button id="close">✖ Close</button></div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -52,7 +74,7 @@ try { photos = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
 async function startCamera() {
   $('shot').disabled = true;
   if (!navigator.mediaDevices?.getUserMedia) {
-    $('msg').textContent = 'ক্যামেরা চালু করা যাচ্ছে না। পেজটি https লিংক থেকে Chrome বা Safari-তে খুলুন।';
+    $('msg').textContent = 'Camera unavailable. Open the https link in Chrome or Safari.';
     return;
   }
   stream?.getTracks().forEach(t => t.stop());
@@ -62,12 +84,15 @@ async function startCamera() {
       audio: false
     });
     $('video').srcObject = stream;
+    torchOn = false;
+    $('torch').classList.remove('on');
+    $('torch').hidden = !stream.getVideoTracks()[0].getCapabilities?.().torch;
     $('video').onloadedmetadata = () => { $('shot').disabled = false; };
     $('msg').textContent = '';
   } catch (e) {
     $('msg').textContent = e.name === 'NotAllowedError'
-      ? 'অনুমতি দেওয়া হয়নি। ব্রাউজারের সাইট সেটিংস থেকে ক্যামেরা Allow করুন।'
-      : 'ক্যামেরা চালু হয়নি: ' + e.name;
+      ? 'Permission denied. Allow Camera in your browser site settings.'
+      : 'Camera failed: ' + e.name;
   }
 }
 
@@ -80,38 +105,149 @@ const fmt = n => n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toF
 
 function save(list) {
   try { localStorage.setItem(KEY, JSON.stringify(list)); photos = list; return true; }
-  catch (e) { $('msg').textContent = 'সেভ হয়নি। স্টোরেজ ভরে গেছে বা বন্ধ আছে। কিছু ছবি মুছুন বা ছোট মান বেছে নিন।'; return false; }
+  catch (e) { $('msg').textContent = 'Not saved. Storage is full or blocked. Delete some photos or choose Small.'; return false; }
 }
 
 function render() {
   const sum = photos.reduce((s, p) => s + bytes(p.data), 0);
-  $('total').textContent = `মোট ছবি: ${photos.length} | মোট সাইজ: ${fmt(sum)}`;
+  $('total').textContent = `Photos: ${photos.length} | Total size: ${fmt(sum)}`;
   $('gallery').innerHTML = '';
   photos.forEach(p => {
     const card = document.createElement('div');
     card.className = 'card';
-    card.innerHTML = `<img src="${p.data}" alt="ছবি">
-      <div>সাইজ: <b>${fmt(bytes(p.data))}</b></div>
+    card.innerHTML = `<img src="${p.data}" alt="Photo">
+      <div>Size: <b>${fmt(bytes(p.data))}</b></div>
       <div>${p.w} × ${p.h} px</div>
-      <div>${new Date(p.id).toLocaleString('bn-BD')}</div>
-      <div class="row"><a class="btn" href="${p.data}" download="photo-${p.id}.jpg">⬇️ নামান</a><button>🗑️ মুছুন</button></div>`;
+      <div>${new Date(p.id).toLocaleString('en-GB')}</div>
+      <div class="row"><a class="btn" href="${p.data}" download="photo-${p.id}.jpg">⬇️ Download</a><button>🗑️ Delete</button></div>`;
+    card.querySelector('img').onclick = () => {
+      $('big').src = p.data;
+      $('info').textContent = `${fmt(bytes(p.data))} | ${p.w} × ${p.h} px`;
+      $('dl').href = p.data;
+      $('dl').download = `photo-${p.id}.jpg`;
+      $('viewer').hidden = false;
+    };
     card.querySelector('button').onclick = () => {
-      if (confirm('ছবিটি মুছবেন?') && save(photos.filter(x => x.id !== p.id))) render();
+      if (confirm('Delete this photo?') && save(photos.filter(x => x.id !== p.id))) render();
     };
     $('gallery').appendChild(card);
   });
 }
 
-$('shot').onclick = () => {
+// রাতের মোডে কয়েকটি ফ্রেম গড় করে নয়েজ কমানো হয়, তারপর আলো বাড়ানো হয়
+let mode = 'photo', torchOn = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function capture() {
   const v = $('video');
   const scale = Math.min(1, $('quality').value / Math.max(v.videoWidth, v.videoHeight));
   const c = document.createElement('canvas');
   c.width = Math.round(v.videoWidth * scale);
   c.height = Math.round(v.videoHeight * scale);
-  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-  const photo = { id: Date.now(), w: c.width, h: c.height, data: c.toDataURL('image/jpeg', 0.85) };
-  if (save([photo, ...photos])) { $('msg').textContent = '✅ ছবি সেভ হয়েছে'; render(); }
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(v, 0, 0, c.width, c.height);
+  if (mode === 'night') {
+    const img = x.getImageData(0, 0, c.width, c.height), d = img.data;
+    const sum = Float32Array.from(d), N = 8;
+    for (let n = 1; n < N; n++) {
+      await wait(80);
+      x.drawImage(v, 0, 0, c.width, c.height);
+      const f = x.getImageData(0, 0, c.width, c.height).data;
+      for (let i = 0; i < f.length; i++) sum[i] += f[i];
+    }
+    let light = 0;
+    for (let i = 0; i < d.length; i += 4) light += (sum[i] + sum[i+1] + sum[i+2]) / (3 * N);
+    light /= d.length / 4;
+    // অন্ধকার যত বেশি, তত বেশি উজ্জ্বল
+    const gamma = Math.min(1, Math.max(0.55, light / 110));
+    const lut = Array.from({ length: 256 }, (_, i) => 255 * Math.pow(i / 255, gamma));
+    for (let i = 0; i < d.length; i++) d[i] = i % 4 === 3 ? 255 : lut[Math.round(sum[i] / N)];
+    x.putImageData(img, 0, 0);
+  }
+  if (mode === 'nature') enhance(c);
+  if (mode === 'portrait') portrait(c);
+  return c;
+}
+
+$('shot').onclick = async () => {
+  $('shot').disabled = true;
+  if (mode === 'night') $('msg').textContent = 'Hold still...';
+  const c = await capture();
+  const photo = { id: Date.now(), w: c.width, h: c.height, data: c.toDataURL('image/jpeg', 0.9) };
+  if (save([photo, ...photos])) { $('msg').textContent = '✅ Photo saved'; render(); }
+  $('shot').disabled = false;
 };
+
+let focus = { x: 0.5, y: 0.5 };
+const NATURE = 'saturate(1.3) contrast(1.08)';
+function showRing() {
+  $('ring').hidden = mode !== 'portrait';
+  $('ring').style.left = focus.x * 100 + '%';
+  $('ring').style.top = focus.y * 100 + '%';
+}
+document.querySelectorAll('#modes button').forEach(btn => btn.onclick = () => {
+  mode = btn.dataset.mode;
+  document.querySelectorAll('#modes button').forEach(x => x.classList.toggle('on', x === btn));
+  $('video').style.filter = mode === 'nature' ? NATURE : 'none';
+  $('msg').textContent = mode === 'portrait' ? 'Tap your subject to focus' : '';
+  showRing();
+});
+$('video').onclick = e => {
+  const r = $('video').getBoundingClientRect();
+  focus = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  showRing();
+};
+
+// রঙ বাড়ানো (Nature)
+function enhance(c) {
+  const x = c.getContext('2d'), img = x.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const g = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+    for (let k = 0; k < 3; k++) d[i+k] = (g + (d[i+k] - g) * 1.3 - 128) * 1.08 + 128;
+  }
+  x.putImageData(img, 0, 0);
+}
+
+// ফোকাসের বাইরের অংশ ঝাপসা করা (Portrait)
+function portrait(c) {
+  const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const small = make(Math.ceil(c.width / 8), Math.ceil(c.height / 8));
+  const mid = make(Math.ceil(c.width / 4), Math.ceil(c.height / 4));
+  small.getContext('2d').drawImage(c, 0, 0, small.width, small.height);
+  mid.getContext('2d').drawImage(small, 0, 0, mid.width, mid.height);
+  const sharp = make(c.width, c.height), s = sharp.getContext('2d');
+  s.drawImage(c, 0, 0);
+  const cx = focus.x * c.width, cy = focus.y * c.height, r = Math.min(c.width, c.height);
+  const grad = s.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 0.45);
+  grad.addColorStop(0, '#000');
+  grad.addColorStop(1, 'transparent');
+  s.globalCompositeOperation = 'destination-in';
+  s.fillStyle = grad;
+  s.fillRect(0, 0, c.width, c.height);
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(mid, 0, 0, c.width, c.height);
+  x.drawImage(sharp, 0, 0);
+}
+
+$('torch').onclick = async () => {
+  try {
+    await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: !torchOn }] });
+    torchOn = !torchOn;
+    $('torch').classList.toggle('on', torchOn);
+  } catch (e) { $('msg').textContent = 'Could not turn on flash'; }
+};
+
+function setTheme(t) {
+  document.body.classList.toggle('day', t === 'day');
+  $('theme').textContent = t === 'day' ? '🌑 Dark' : '☀️ Light';
+  try { localStorage.setItem('theme', t); } catch (e) {}
+}
+$('theme').onclick = () => setTheme(document.body.classList.contains('day') ? 'night' : 'day');
+let saved; try { saved = localStorage.getItem('theme'); } catch (e) {}
+setTheme(saved || 'night');
+$('close').onclick = () => { $('viewer').hidden = true; };
+
 $('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
 $('retry').onclick = startCamera;
 

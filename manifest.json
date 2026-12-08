@@ -1,6 +1,6 @@
 {
-  "name": "আমার ক্যামেরা",
-  "short_name": "ক্যামেরা",
+  "name": "Camera",
+  "short_name": "Camera",
   "start_url": "./camera.html",
   "scope": "./",
   "display": "standalone",

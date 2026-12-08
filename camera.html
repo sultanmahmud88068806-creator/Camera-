@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>আমার ক্যামেরা</title>
+<style>
+  body{margin:0;padding:16px;background:#111;color:#eee;font-family:system-ui,sans-serif;max-width:600px;margin-inline:auto}
+  video{width:100%;background:#000;border-radius:12px}
+  button,select,a.btn{font-size:15px;padding:10px 14px;border:0;border-radius:8px;background:#333;color:#fff;text-decoration:none}
+  #shot{background:#e53935;flex:1}
+  button:disabled{opacity:.4}
+  .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;align-items:center}
+  #gallery{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .card{background:#1e1e1e;border-radius:10px;padding:8px;font-size:13px}
+  .card img{width:100%;border-radius:6px}
+  .card .btn,.card button{font-size:13px;padding:6px 10px}
+  #msg{color:#ffb74d}
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<p id="msg">ক্যামেরার অনুমতি চাওয়া হচ্ছে...</p>
+
+<div class="row">
+  <button id="shot" disabled>📸 ছবি তুলুন</button>
+  <button id="flip">🔄 ক্যামেরা বদলান</button>
+</div>
+<div class="row">
+  <label for="quality">ছবির মান:</label>
+  <select id="quality">
+    <option value="640">ছোট</option>
+    <option value="1280" selected>মাঝারি</option>
+    <option value="1920">বড়</option>
+  </select>
+  <button id="retry">অনুমতি আবার চান</button>
+</div>
+
+<h3 id="total"></h3>
+<div id="gallery"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'myCameraPhotos';
+let stream, facing = 'environment', photos = [];
+
+try { photos = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+
+async function startCamera() {
+  $('shot').disabled = true;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('msg').textContent = 'ক্যামেরা চালু করা যাচ্ছে না। পেজটি https লিংক থেকে Chrome বা Safari-তে খুলুন।';
+    return;
+  }
+  stream?.getTracks().forEach(t => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    $('video').srcObject = stream;
+    $('video').onloadedmetadata = () => { $('shot').disabled = false; };
+    $('msg').textContent = '';
+  } catch (e) {
+    $('msg').textContent = e.name === 'NotAllowedError'
+      ? 'অনুমতি দেওয়া হয়নি। ব্রাউজারের সাইট সেটিংস থেকে ক্যামেরা Allow করুন।'
+      : 'ক্যামেরা চালু হয়নি: ' + e.name;
+  }
+}
+
+// base64 থেকে আসল ফাইল সাইজ
+function bytes(url) {
+  const b = url.split(',')[1];
+  return b.length * 3 / 4 - (b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0);
+}
+const fmt = n => n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+
+function save(list) {
+  try { localStorage.setItem(KEY, JSON.stringify(list)); photos = list; return true; }
+  catch (e) { $('msg').textContent = 'সেভ হয়নি। স্টোরেজ ভরে গেছে বা বন্ধ আছে। কিছু ছবি মুছুন বা ছোট মান বেছে নিন।'; return false; }
+}
+
+function render() {
+  const sum = photos.reduce((s, p) => s + bytes(p.data), 0);
+  $('total').textContent = `মোট ছবি: ${photos.length} | মোট সাইজ: ${fmt(sum)}`;
+  $('gallery').innerHTML = '';
+  photos.forEach(p => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<img src="${p.data}" alt="ছবি">
+      <div>সাইজ: <b>${fmt(bytes(p.data))}</b></div>
+      <div>${p.w} × ${p.h} px</div>
+      <div>${new Date(p.id).toLocaleString('bn-BD')}</div>
+      <div class="row"><a class="btn" href="${p.data}" download="photo-${p.id}.jpg">⬇️ নামান</a><button>🗑️ মুছুন</button></div>`;
+    card.querySelector('button').onclick = () => {
+      if (confirm('ছবিটি মুছবেন?') && save(photos.filter(x => x.id !== p.id))) render();
+    };
+    $('gallery').appendChild(card);
+  });
+}
+
+$('shot').onclick = () => {
+  const v = $('video');
+  const scale = Math.min(1, $('quality').value / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * scale);
+  c.height = Math.round(v.videoHeight * scale);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const photo = { id: Date.now(), w: c.width, h: c.height, data: c.toDataURL('image/jpeg', 0.85) };
+  if (save([photo, ...photos])) { $('msg').textContent = '✅ ছবি সেভ হয়েছে'; render(); }
+};
+$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+$('retry').onclick = startCamera;
+
+render();
+startCamera();
+</script>
+</body>
+</html>
